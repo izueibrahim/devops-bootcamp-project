@@ -38,7 +38,7 @@ DevOps Bootcamp 2026 (Infratify) · **Izzuddin** · `ap-southeast-1`
 │  │ 10.0.0.135             │─►│  • Prometheus :9090      │         │
 │  │ playbook + inventory   │  │  • Grafana :3000         │         │
 │  └────────────────────────┘  │  • cloudflared (tunnel)  │         │
-│              │ SSH (dalam VPC)└─────────────────────────┘         │
+│              │ SSM Session    └─────────────────────────┘         │
 └──────────────┼────────────────────────────────────────────────────┘
                └─► web server
    S3: devops-bootcamp-terraform-izzuddin (state)
@@ -52,8 +52,8 @@ DevOps Bootcamp 2026 (Infratify) · **Izzuddin** · `ap-southeast-1`
 | Subnet | `devops-public-subnet` 10.0.0.0/25 · `devops-private-subnet` 10.0.0.128/25 |
 | Route table | `devops-public-route` (→ IGW) · `devops-private-route` (→ NAT) |
 | Gateway | `devops-igw` · `devops-ngw` |
-| SG public | `devops-public-sg`: 80 dari mana-mana · 9100 dari 10.0.0.136/32 · 22 dari VPC |
-| SG private | `devops-private-sg`: 22 dari VPC sahaja |
+| SG public | `devops-public-sg`: 80 dari mana-mana · 9100 dari 10.0.0.136/32 · **tiada port 22** |
+| SG private | `devops-private-sg`: **tiada ingress langsung** |
 | Server | web 10.0.0.5 (EIP) · controller 10.0.0.135 · monitoring 10.0.0.136 |
 
 ## 2. Struktur repo
@@ -77,7 +77,7 @@ cd .. && terraform init && terraform plan -out tfplan && terraform apply tfplan
 
 **Apa yang dicipta:** 1 VPC, 2 subnet, 2 route table, IGW, NAT gateway, 2 security group, 3 EC2 (Ubuntu 24.04) dengan IP private tetap, Elastic IP untuk web server, repositori ECR, dan IAM role + instance profile **berasingan bagi setiap server** (SSM pada ketiga-tiganya; tarik-imej ECR hanya pada web server; baca Parameter Store `/devops/*` hanya pada controller).
 
-Kunci SSH untuk Ansible dijana oleh Terraform. Separuh private disimpan sebagai SecureString dalam SSM Parameter Store, dan controller mengambilnya semasa boot. Tiada kunci disimpan dalam repo.
+Rahsia (kata laluan Grafana, token Cloudflare Tunnel) disimpan sebagai SecureString dalam SSM Parameter Store. Hanya role controller boleh membacanya. Tiada rahsia disimpan dalam repo.
 
 Output sebenar `terraform apply`:
 
@@ -100,7 +100,7 @@ docker build --platform linux/amd64 -t $REPO:latest app/
 docker push $REPO:latest
 ```
 
-**Controller.** `user_data` memasang Ansible, AWS CLI dan kunci SSH, kemudian clone repo ini. Semua konfigurasi dijalankan **dari controller, bukan dari laptop**:
+**Controller.** `user_data` memasang Ansible dan AWS CLI, kemudian clone repo ini. Play pertama `site.yml` memasang Session Manager plugin. Semua konfigurasi dijalankan **dari controller, bukan dari laptop**:
 
 ```bash
 aws ssm start-session --target <controller-instance-id>
@@ -145,7 +145,7 @@ Prometheus target: `node web-server up=1`, `prometheus localhost:9090 up=1`.
 | `web.izueibrahim.my` | Rekod DNS A (proxied) ke Elastic IP web server. Cloudflare SSL/TLS mode **Flexible** (HTTPS pelawat → Cloudflare, HTTP Cloudflare → origin :80). |
 | `monitoring.izueibrahim.my` | **Cloudflare Tunnel**: `cloudflared` pada monitoring server membuat sambungan keluar melalui NAT. Public hostname → `http://grafana:3000`. |
 
-**Monitoring server tidak terdedah awam:** tiada IP awam, berada dalam subnet private, dan `devops-private-sg` hanya membenarkan port 22 dari dalam VPC.
+**Monitoring server tidak terdedah awam:** tiada IP awam, berada dalam subnet private, dan `devops-private-sg` tiada sebarang peraturan ingress.
 
 **Langkah Cloudflare Tunnel:**
 1. Cloudflare Zero Trust → Networks → Tunnels → *Create tunnel* (Cloudflared) → nama `devops-monitoring`.
@@ -161,7 +161,27 @@ Tunnel `devops-monitoring` berstatus **Healthy**. Origin IP replika ialah IP NAT
 
 README ini diterbitkan sebagai halaman awam oleh workflow `.github/workflows/pages.yml` (Jekyll → `actions/deploy-pages`) setiap kali `README.md` berubah. `lint.yml` menyemak `terraform fmt` dan sintaks playbook pada setiap push/PR.
 
-## 8. Pembersihan
+## 8. Bonus
+
+| Bonus | Pelaksanaan |
+|---|---|
+| **Ansible tanpa port 22** (+3%) | Sasaran guna `ansible_connection: community.aws.aws_ssm` (`ansible/group_vars/targets.yml`). Controller mencari instance id daripada IP private, buka sesi SSM, dan memindahkan fail modul melalui bucket S3 private `devops-bootcamp-ssm-izzuddin` (luput 1 hari). Peraturan port 22 sudah dibuang daripada kedua-dua SG. Role controller hanya boleh `ssm:StartSession` ke web + monitoring. |
+| **Push image ke ECR melalui CI** (+3%) | `.github/workflows/ecr-push.yml`: setiap perubahan `app/**` di `main` → OIDC → role `devops-github-ecr-push` (trust terhad kepada claim immutable `repo:izueibrahim@94891645/devops-bootcamp-project@1495804303:ref:refs/heads/main`, hanya boleh push ke repo ECR ini) → `docker build` → push tag SHA + `latest`. Tiada access key AWS disimpan di GitHub. |
+| **Format kod disemak** (+2%) | `.github/workflows/lint.yml`: `terraform fmt -check` dan `ansible-playbook --syntax-check` pada setiap push/PR. |
+| **IAM least privilege setiap server** (+2%) | Role berasingan: web (SSM + tarik dari satu repo ECR), monitoring (SSM sahaja), controller (SSM + baca `/devops/*` + sesi SSM ke dua sasaran + bucket pemindahan). |
+
+Bukti Ansible melalui SSM (port 22 sudah ditutup):
+
+```
+TASK [Attach instance ids to the inventory hosts]
+changed: [localhost] => (item=web-server -> i-0ef67ae017fb37ff1)
+changed: [localhost] => (item=monitoring-server -> i-03a995fd618bc1af8)
+PLAY RECAP
+monitoring-server  : ok=21   changed=0    unreachable=0    failed=0
+web-server         : ok=20   changed=0    unreachable=0    failed=0
+```
+
+## 9. Pembersihan
 
 ```bash
 export AWS_PROFILE=bootcamp
