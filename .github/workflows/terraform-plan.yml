@@ -1,6 +1,8 @@
 name: Terraform plan gate
 
-# Every pull request gets a `terraform plan` against the real state.
+# Every pull request gets a `terraform plan` against the real state, after the owner
+# approves the run (environment `terraform-plan` has a required reviewer).
+# The plan role is read-only apart from the state lock file. Fork PRs get no OIDC token.
 # The `terraform-plan` check is required by branch protection on main,
 # so a PR whose plan fails cannot be merged.
 on:
@@ -18,6 +20,8 @@ concurrency:
 jobs:
   terraform-plan:
     runs-on: ubuntu-latest
+    # Required reviewer: the repo owner approves each run before PR code gets AWS access
+    environment: terraform-plan
     defaults:
       run:
         working-directory: terraform

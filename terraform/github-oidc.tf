@@ -112,7 +112,9 @@ data "aws_iam_policy_document" "github_plan_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["${var.github_sub_prefix}:pull_request"]
+      # Only jobs in the `terraform-plan` environment, which requires the owner's
+      # approval before a PR run may start (PR code can read state + secrets).
+      values = ["${var.github_sub_prefix}:environment:terraform-plan"]
     }
   }
 }
@@ -129,14 +131,22 @@ resource "aws_iam_role_policy_attachment" "github_tf_plan_readonly" {
 }
 
 # ...except the state lock file, which plan writes and removes.
+# Note: ReadOnlyAccess can read every SecureString in the account; that is why
+# each PR plan run needs the owner's approval (environment `terraform-plan`).
 data "aws_iam_policy_document" "github_tf_plan_state" {
   statement {
     actions   = ["s3:ListBucket"]
     resources = ["arn:aws:s3:::devops-bootcamp-terraform-${var.name}"]
   }
+  # State: read only
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["arn:aws:s3:::devops-bootcamp-terraform-${var.name}/final-project/terraform.tfstate"]
+  }
+  # Lock file: the only object plan may create/remove
   statement {
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["arn:aws:s3:::devops-bootcamp-terraform-${var.name}/final-project/terraform.tfstate*"]
+    resources = ["arn:aws:s3:::devops-bootcamp-terraform-${var.name}/final-project/terraform.tfstate.tflock"]
   }
   statement {
     actions   = ["kms:Decrypt"]
