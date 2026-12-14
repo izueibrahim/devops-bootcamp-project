@@ -1,0 +1,48 @@
+---
+# Entry point: ansible-playbook site.yml   (run on the Ansible controller)
+
+- name: Look up runtime facts on the controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Get AWS account id (for the ECR registry hostname)
+      ansible.builtin.command: aws sts get-caller-identity --query Account --output text
+      register: account
+      changed_when: false
+
+    - name: Read secrets from SSM Parameter Store
+      ansible.builtin.command: >
+        aws ssm get-parameter --region {{ aws_region }} --name {{ item }}
+        --with-decryption --query Parameter.Value --output text
+      loop:
+        - /devops/grafana/admin-password
+        - /devops/cloudflared/token
+      register: params
+      changed_when: false
+      no_log: true
+
+    - name: Share facts with the other plays
+      ansible.builtin.set_fact:
+        ecr_registry: "{{ account.stdout }}.dkr.ecr.{{ aws_region }}.amazonaws.com"
+        grafana_admin_password: "{{ params.results[0].stdout }}"
+        cloudflared_token: "{{ params.results[1].stdout }}"
+      no_log: true
+
+- name: Install Docker on web + monitoring servers
+  hosts: web:monitoring
+  become: true
+  pre_tasks:
+    - name: Python Docker SDK for community.docker modules
+      ansible.builtin.apt:
+        name: [python3-docker, python3-requests]
+        update_cache: true
+        cache_valid_time: 3600
+  roles:
+    - geerlingguy.docker
+
+- name: Web server - app container + node_exporter
+  ansible.builtin.import_playbook: playbooks/web.yml
+
+- name: Monitoring server - Prometheus + Grafana + cloudflared
+  ansible.builtin.import_playbook: playbooks/monitoring.yml

@@ -1,0 +1,26 @@
+name: Format check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  terraform-fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: terraform fmt -check
+        run: terraform fmt -check -recursive -diff terraform/
+
+  ansible-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax check playbooks
+        working-directory: ansible
+        run: |
+          pipx install ansible-core
+          ansible-galaxy install -r requirements.yml
+          ansible-playbook site.yml --syntax-check

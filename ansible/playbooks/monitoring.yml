@@ -1,0 +1,70 @@
+---
+- name: Deploy the monitoring stack with Docker Compose
+  hosts: monitoring
+  become: true
+  vars:
+    grafana_admin_password: "{{ hostvars['localhost']['grafana_admin_password'] }}"
+    cloudflared_token: "{{ hostvars['localhost']['cloudflared_token'] }}"
+  tasks:
+    - name: Create directories
+      ansible.builtin.file:
+        path: "{{ monitoring_dir }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - ""
+        - grafana/provisioning/datasources
+        - grafana/provisioning/dashboards
+        - grafana/dashboards
+
+    - name: Prometheus config (bind-mounted into the container)
+      ansible.builtin.template:
+        src: ../templates/prometheus.yaml.j2
+        dest: "{{ monitoring_dir }}/prometheus.yaml"
+        mode: "0644"
+      notify: Restart prometheus
+
+    - name: Grafana provisioning + dashboard JSON
+      ansible.builtin.copy:
+        src: "../files/grafana/{{ item }}"
+        dest: "{{ monitoring_dir }}/grafana/{{ item }}"
+        mode: "0644"
+      notify: Restart grafana
+      loop:
+        - provisioning/datasources/prometheus.yaml
+        - provisioning/dashboards/dashboards.yaml
+        - dashboards/web-server.json
+
+    - name: Secrets for compose (.env, root-only)
+      ansible.builtin.copy:
+        dest: "{{ monitoring_dir }}/.env"
+        mode: "0600"
+        content: |
+          GF_SECURITY_ADMIN_PASSWORD={{ grafana_admin_password }}
+          TUNNEL_TOKEN={{ cloudflared_token }}
+      no_log: true
+
+    - name: Compose file
+      ansible.builtin.template:
+        src: ../templates/compose.yaml.j2
+        dest: "{{ monitoring_dir }}/compose.yaml"
+        mode: "0644"
+
+    - name: Start / update the stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ monitoring_dir }}"
+        state: present
+        pull: missing
+
+  handlers:
+    - name: Restart prometheus
+      community.docker.docker_compose_v2:
+        project_src: "{{ monitoring_dir }}"
+        services: [prometheus]
+        state: restarted
+
+    - name: Restart grafana
+      community.docker.docker_compose_v2:
+        project_src: "{{ monitoring_dir }}"
+        services: [grafana]
+        state: restarted

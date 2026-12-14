@@ -1,0 +1,33 @@
+#!/bin/bash
+# Prepares the Ansible controller: Ansible, AWS CLI, SSH key, project repo.
+set -euxo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update -y
+apt-get install -y software-properties-common git unzip curl python3-boto3
+add-apt-repository -y --update ppa:ansible/ansible
+apt-get install -y ansible
+
+# AWS CLI v2
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+unzip -q /tmp/awscliv2.zip -d /tmp && /tmp/aws/install --update
+
+# SSH private key for reaching web + monitoring (retry while the IAM role propagates)
+install -d -m 700 -o ubuntu -g ubuntu /home/ubuntu/.ssh
+for i in $(seq 1 30); do
+  if /usr/local/bin/aws ssm get-parameter --region ${region} \
+       --name /devops/ansible/ssh-private-key --with-decryption \
+       --query Parameter.Value --output text > /home/ubuntu/.ssh/id_ed25519; then
+    break
+  fi
+  sleep 10
+done
+chmod 600 /home/ubuntu/.ssh/id_ed25519
+chown ubuntu:ubuntu /home/ubuntu/.ssh/id_ed25519
+
+# Project code (Ansible playbooks live in ansible/)
+sudo -u ubuntu git clone ${repo_url} /home/ubuntu/devops-bootcamp-project || true
+cd /home/ubuntu/devops-bootcamp-project/ansible && \
+  sudo -u ubuntu ansible-galaxy install -r requirements.yml || true
+
+echo "controller ready" > /var/tmp/controller-ready

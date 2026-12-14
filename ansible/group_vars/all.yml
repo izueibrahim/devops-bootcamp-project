@@ -1,0 +1,14 @@
+aws_region: ap-southeast-1
+domain: izueibrahim.my
+
+# ECR image (account id is looked up on the controller at runtime)
+ecr_repository: devops-bootcamp/final-project-izzuddin
+app_tag: latest
+
+web_server_ip: 10.0.0.5
+monitoring_dir: /opt/monitoring
+
+# geerlingguy.docker
+docker_users: [ubuntu]
+docker_install_compose_plugin: true
+docker_install_compose: false

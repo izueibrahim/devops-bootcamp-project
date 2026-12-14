@@ -1,0 +1,38 @@
+---
+- name: Deploy app container and node_exporter on the web server
+  hosts: web
+  become: true
+  vars:
+    ecr_registry: "{{ hostvars['localhost']['ecr_registry'] }}"
+    app_image: "{{ ecr_registry }}/{{ ecr_repository }}:{{ app_tag }}"
+  tasks:
+    - name: Install the ECR credential helper (uses the instance IAM role, no static keys)
+      ansible.builtin.apt:
+        name: amazon-ecr-credential-helper
+        state: present
+
+    - name: Configure Docker to log in to ECR via the credential helper
+      ansible.builtin.copy:
+        dest: /root/.docker/config.json
+        mode: "0600"
+        content: "{{ {'credHelpers': {ecr_registry: 'ecr-login'}} | to_nice_json }}\n"
+
+    - name: Run the app container on port 80
+      community.docker.docker_container:
+        name: ship
+        image: "{{ app_image }}"
+        pull: always # recreated only when the image digest changes -> idempotent
+        restart_policy: unless-stopped
+        published_ports: ["80:80"]
+        state: started
+
+    - name: Run node_exporter (host metrics on :9100)
+      community.docker.docker_container:
+        name: node-exporter
+        image: prom/node-exporter:v1.9.1
+        restart_policy: unless-stopped
+        network_mode: host
+        pid_mode: host
+        volumes: ["/:/host:ro,rslave"]
+        command: ["--path.rootfs=/host"]
+        state: started

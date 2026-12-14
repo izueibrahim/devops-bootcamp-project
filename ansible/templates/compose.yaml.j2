@@ -1,0 +1,38 @@
+# Managed by Ansible - monitoring stack on {{ inventory_hostname }}
+# No ports are published: Grafana is reached only through the Cloudflare Tunnel.
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./prometheus.yaml:/etc/prometheus/prometheus.yml:ro   # bind mount
+      - prometheus-data:/prometheus                          # named volume
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD}
+      GF_SERVER_ROOT_URL: https://monitoring.{{ domain }}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana                                  # named volume (survives container removal)
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro            # bind mount
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro            # bind mount
+    depends_on: [prometheus]
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on: [grafana]
+
+volumes:
+  prometheus-data:
+  grafana-data:

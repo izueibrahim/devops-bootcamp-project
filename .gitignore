@@ -1,0 +1,17 @@
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.tfvars
+!example.tfvars
+# Node
+node_modules/
+dist/
+# Secrets / local
+*.pem
+.env
+.DS_Store
+_site/

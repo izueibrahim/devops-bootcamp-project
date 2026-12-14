@@ -1,0 +1,4 @@
+title: Trust Me, I'm a DevOps Engineer
+description: DevOps Bootcamp 2026 — Final Project (Izzuddin)
+theme: jekyll-theme-cayman
+exclude: [app, terraform, ansible, .github, "*.tf", "*.tftpl"]
