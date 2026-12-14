@@ -6,6 +6,29 @@
   connection: local
   gather_facts: false
   tasks:
+    - name: Install the Session Manager plugin (used by the aws_ssm connection)
+      ansible.builtin.apt:
+        deb: https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb
+      become: true
+
+    - name: Look up each target's instance id from its private IP
+      ansible.builtin.command: >
+        aws ec2 describe-instances --region {{ aws_region }}
+        --filters Name=private-ip-address,Values={{ hostvars[item].ansible_host }}
+        Name=instance-state-name,Values=running
+        --query Reservations[0].Instances[0].InstanceId --output text
+      loop: "{{ groups['targets'] }}"
+      register: instance_ids
+      changed_when: false
+
+    - name: Attach instance ids to the inventory hosts
+      ansible.builtin.add_host:
+        name: "{{ item.item }}"
+        ansible_aws_ssm_instance_id: "{{ item.stdout }}"
+      loop: "{{ instance_ids.results }}"
+      loop_control:
+        label: "{{ item.item }} -> {{ item.stdout }}"
+
     - name: Get AWS account id (for the ECR registry hostname)
       ansible.builtin.command: aws sts get-caller-identity --query Account --output text
       register: account
@@ -30,7 +53,7 @@
       no_log: true
 
 - name: Install Docker on web + monitoring servers
-  hosts: web:monitoring
+  hosts: targets
   become: true
   pre_tasks:
     - name: Python Docker SDK for community.docker modules

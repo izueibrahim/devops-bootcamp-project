@@ -1,0 +1,44 @@
+name: Build and push image to ECR
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", ".github/workflows/ecr-push.yml"]
+  workflow_dispatch:
+
+permissions:
+  id-token: write # OIDC token -> short-lived AWS role session (no stored AWS keys)
+  contents: read
+
+env:
+  AWS_REGION: ap-southeast-1
+  ECR_REPOSITORY: devops-bootcamp/final-project-izzuddin
+
+jobs:
+  build-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: "Build and push (tags: commit SHA + latest)"
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          SHA: ${{ github.sha }}
+        run: |
+          IMAGE="$REGISTRY/$ECR_REPOSITORY"
+          docker build \
+            --build-arg VITE_CALLSIGN=${{ github.repository_owner }} \
+            -t "$IMAGE:${SHA::7}" -t "$IMAGE:latest" app/
+          docker push "$IMAGE:${SHA::7}"
+          docker push "$IMAGE:latest"
+          echo "Pushed \`$IMAGE:${SHA::7}\` and \`latest\`" >> "$GITHUB_STEP_SUMMARY"

@@ -3,3 +3,5 @@ roles:
     version: "8.0.1"
 collections:
   - name: community.docker
+  - name: community.aws
+  - name: amazon.aws
