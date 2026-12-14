@@ -27,11 +27,10 @@ resource "aws_ssm_parameter" "grafana_admin_password" {
   value = random_password.grafana_admin.result
 }
 
-# Cloudflare Tunnel token: created in the Cloudflare dashboard, then set with
-#   aws ssm put-parameter --name /devops/cloudflared/token --type SecureString --overwrite --value <token>
+# Cloudflare Tunnel token, read from Cloudflare by Terraform (see cloudflare.tf)
+# and handed to Ansible through Parameter Store. No manual copy/paste.
 resource "aws_ssm_parameter" "cloudflared_token" {
   name  = "/devops/cloudflared/token"
   type  = "SecureString"
-  value = "CHANGE_ME"
-  lifecycle { ignore_changes = [value] }
+  value = data.cloudflare_zero_trust_tunnel_cloudflared_token.monitoring.token
 }
