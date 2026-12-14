@@ -1,8 +1,10 @@
 # Bonus: GitHub Actions builds the image and pushes it to ECR.
 # Keyless: GitHub's OIDC token is exchanged for a short-lived role session.
-variable "github_repo" {
+# GitHub "immutable subject" format: owner@owner_id/repo@repo_id
+# (see: gh api repos/<owner>/<repo>/actions/oidc/customization/sub)
+variable "github_sub_prefix" {
   type    = string
-  default = "izueibrahim/devops-bootcamp-project"
+  default = "repo:izueibrahim@94891645/devops-bootcamp-project@1495804303"
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -26,7 +28,7 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:ref:refs/heads/main"]
+      values   = ["${var.github_sub_prefix}:ref:refs/heads/main"]
     }
   }
 }
