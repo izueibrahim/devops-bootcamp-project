@@ -11,6 +11,12 @@
         name: amazon-ecr-credential-helper
         state: present
 
+    - name: Docker client config directory for root
+      ansible.builtin.file:
+        path: /root/.docker
+        state: directory
+        mode: "0700"
+
     - name: Configure Docker to log in to ECR via the credential helper
       ansible.builtin.copy:
         dest: /root/.docker/config.json
