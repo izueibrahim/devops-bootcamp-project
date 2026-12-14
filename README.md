@@ -79,7 +79,15 @@ cd .. && terraform init && terraform plan -out tfplan && terraform apply tfplan
 
 Kunci SSH untuk Ansible dijana oleh Terraform. Separuh private disimpan sebagai SecureString dalam SSM Parameter Store, dan controller mengambilnya semasa boot. Tiada kunci disimpan dalam repo.
 
-![terraform apply](docs/screenshots/terraform-apply.png)
+Output sebenar `terraform apply`:
+
+```
+Apply complete! Resources: 41 added, 0 changed, 0 destroyed.
+
+ecr_repository_url = "640122371223.dkr.ecr.ap-southeast-1.amazonaws.com/devops-bootcamp/final-project-izzuddin"
+private_ips = { controller = "10.0.0.135", monitoring = "10.0.0.136", web = "10.0.0.5" }
+web_public_ip = "52.74.121.161"
+```
 
 ## 4. Fasa 2 — Configuration Management (Ansible + Docker)
 
@@ -109,7 +117,16 @@ ansible-playbook site.yml
 
 **Idempotent.** Larian kedua `ansible-playbook site.yml` memberi `changed=0`.
 
-![ansible run](docs/screenshots/ansible-idempotent.png)
+Larian semula selepas deploy (hanya rahsia tunnel yang dikemas kini, web server tidak berubah):
+
+```
+PLAY RECAP *********************************************************************
+localhost          : ok=3    changed=0    unreachable=0    failed=0
+monitoring-server  : ok=21   changed=2    unreachable=0    failed=0
+web-server         : ok=20   changed=0    unreachable=0    failed=0
+```
+
+![app](docs/screenshots/web-app.jpg)
 
 ## 5. Fasa 3 — Monitoring & Observability
 
@@ -117,7 +134,9 @@ ansible-playbook site.yml
 - **Prometheus** (container) scrape `10.0.0.5:9100`. Config dibind-mount dari hos (`./prometheus.yaml`).
 - **Grafana** (container) dengan datasource dan dashboard yang diprovision automatik (`ansible/files/grafana/dashboards/web-server.json`): CPU, memori, disk, rangkaian, uptime. Data Grafana disimpan dalam **named volume** `grafana-data`, jadi ia kekal walaupun container dibuang.
 
-![grafana dashboard](docs/screenshots/grafana-dashboard.png)
+Prometheus target: `node web-server up=1`, `prometheus localhost:9090 up=1`.
+
+![grafana dashboard](docs/screenshots/grafana-dashboard.jpg)
 
 ## 6. Domain & Secure Access
 
@@ -134,7 +153,9 @@ ansible-playbook site.yml
 3. Public hostname: `monitoring.izueibrahim.my` → Service `HTTP` → `grafana:3000`.
 4. Jalankan semula `ansible-playbook site.yml` dari controller.
 
-![cloudflare tunnel](docs/screenshots/cloudflare-tunnel.png)
+Tunnel `devops-monitoring` berstatus **Healthy**. Origin IP replika ialah IP NAT gateway, bukti sambungan keluar dari subnet private:
+
+![cloudflare tunnel](docs/screenshots/cloudflare-tunnel.jpg)
 
 ## 7. Dokumentasi (GitHub Pages)
 
