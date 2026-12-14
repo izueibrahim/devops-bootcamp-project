@@ -9,6 +9,7 @@ DevOps Bootcamp 2026 (Infratify) · **Izzuddin** · `ap-southeast-1`
 | 🚀 Aplikasi | **https://web.izueibrahim.my** |
 | 📊 Monitoring (Grafana) | **https://monitoring.izueibrahim.my** |
 | 📦 Repo | **https://github.com/izueibrahim/devops-bootcamp-project** |
+| 📖 Dokumentasi | **https://docs.izueibrahim.my** |
 
 > Log masuk Grafana diserahkan secara berasingan melalui Infratify.
 
@@ -147,11 +148,15 @@ Prometheus target: `node web-server up=1`, `prometheus localhost:9090 up=1`.
 
 **Monitoring server tidak terdedah awam:** tiada IP awam, berada dalam subnet private, dan `devops-private-sg` tiada sebarang peraturan ingress.
 
-**Langkah Cloudflare Tunnel:**
-1. Cloudflare Zero Trust → Networks → Tunnels → *Create tunnel* (Cloudflared) → nama `devops-monitoring`.
-2. Salin token, simpan dalam SSM: `aws ssm put-parameter --name /devops/cloudflared/token --type SecureString --overwrite --value <token>`.
-3. Public hostname: `monitoring.izueibrahim.my` → Service `HTTP` → `grafana:3000`.
-4. Jalankan semula `ansible-playbook site.yml` dari controller.
+**Cloudflare sebagai kod.** Semua tetapan Cloudflare (DNS, SSL, tunnel, ingress) kini berada dalam `terraform/cloudflare.tf`. Provider membaca `CLOUDFLARE_API_TOKEN`, yang disimpan dalam SSM `/devops/cloudflare/api-token`:
+
+```bash
+export AWS_PROFILE=bootcamp
+export CLOUDFLARE_API_TOKEN=$(aws ssm get-parameter --name /devops/cloudflare/api-token --with-decryption --query Parameter.Value --output text)
+terraform -chdir=terraform apply
+```
+
+Token tunnel mengalir secara automatik: Cloudflare → Terraform → SSM `/devops/cloudflared/token` → Ansible → container `cloudflared`.
 
 Tunnel `devops-monitoring` berstatus **Healthy**. Origin IP replika ialah IP NAT gateway, bukti sambungan keluar dari subnet private:
 
@@ -167,6 +172,10 @@ README ini diterbitkan sebagai halaman awam oleh workflow `.github/workflows/pag
 |---|---|
 | **Ansible tanpa port 22** (+3%) | Sasaran guna `ansible_connection: community.aws.aws_ssm` (`ansible/group_vars/targets.yml`). Controller mencari instance id daripada IP private, buka sesi SSM, dan memindahkan fail modul melalui bucket S3 private `devops-bootcamp-ssm-izzuddin` (luput 1 hari). Peraturan port 22 sudah dibuang daripada kedua-dua SG. Role controller hanya boleh `ssm:StartSession` ke web + monitoring. |
 | **Push image ke ECR melalui CI** (+3%) | `.github/workflows/ecr-push.yml`: setiap perubahan `app/**` di `main` → OIDC → role `devops-github-ecr-push` (trust terhad kepada claim immutable `repo:izueibrahim@94891645/devops-bootcamp-project@1495804303:ref:refs/heads/main`, hanya boleh push ke repo ECR ini) → `docker build` → push tag SHA + `latest`. Tiada access key AWS disimpan di GitHub. |
+| **Terbit image ke web server melalui CI** (+4%) | Job `deploy` dalam `ecr-push.yml` (environment `production`, hanya dari `main`) menghantar SSM Run Command kepada **controller**, yang menjalankan `ansible-playbook site.yml --limit localhost,web -e app_tag=<sha>`. CI tidak pernah menyentuh web server secara terus. Selepas itu, smoke test memastikan `https://web.izueibrahim.my` memberi 200. |
+| **Plan gate pada PR** (+3%) | `terraform-plan.yml` menjalankan `fmt`, `validate` dan `plan` terhadap state sebenar pada setiap PR, kemudian meletakkan plan sebagai komen pada PR. Branch protection mewajibkan check `terraform-plan`. Role plan hanya boleh membaca (kecuali fail lock), dan setiap larian PR perlu kelulusan pemilik (environment `terraform-plan`) kerana kod PR boleh membaca state. |
+| **Liputan IaC penuh** (+3%) | `terraform/cloudflare.tf` mengurus rekod DNS `web`, `monitoring` dan `docs`, mod SSL zon (Flexible), tunnel `devops-monitoring` beserta ingress `monitoring → http://grafana:3000`, dan token tunnel (dibaca dari Cloudflare, kemudian disimpan ke SSM untuk Ansible). Objek yang mula-mula dicipta melalui dashboard telah **diimport** (`imports.tf`) tanpa sebarang gangguan. |
+| **Pages guna domain sendiri** (+2%) | `https://docs.izueibrahim.my`: rekod CNAME (DNS only) diurus oleh Terraform, manakala custom domain dan HTTPS ditetapkan pada GitHub Pages. |
 | **Format kod disemak** (+2%) | `.github/workflows/lint.yml`: `terraform fmt -check` dan `ansible-playbook --syntax-check` pada setiap push/PR. |
 | **IAM least privilege setiap server** (+2%) | Role berasingan: web (SSM + tarik dari satu repo ECR), monitoring (SSM sahaja), controller (SSM + baca `/devops/*` + sesi SSM ke dua sasaran + bucket pemindahan). |
 
