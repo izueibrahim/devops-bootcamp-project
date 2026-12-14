@@ -66,3 +66,91 @@ resource "aws_iam_role_policy" "github_ecr_push" {
 output "github_actions_role_arn" {
   value = aws_iam_role.github_ecr_push.arn
 }
+
+# ---------- Bonus: CI deploys the new image to the web server ----------
+# The push role may run ONE thing: AWS-RunShellScript on the Ansible controller,
+# which then runs the playbook over SSM (CI never talks to the web server directly).
+data "aws_iam_policy_document" "github_deploy" {
+  statement {
+    sid     = "RunPlaybookOnController"
+    actions = ["ssm:SendCommand"]
+    resources = [
+      aws_instance.controller.arn,
+      "arn:aws:ssm:${var.region}::document/AWS-RunShellScript",
+    ]
+  }
+  statement {
+    sid       = "ReadCommandResults"
+    actions   = ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "github_deploy" {
+  name   = "deploy-via-controller"
+  role   = aws_iam_role.github_ecr_push.id
+  policy = data.aws_iam_policy_document.github_deploy.json
+}
+
+# ---------- Bonus: terraform plan gate on pull requests ----------
+data "aws_iam_policy_document" "github_plan_assume" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["${var.github_sub_prefix}:pull_request"]
+    }
+  }
+}
+
+resource "aws_iam_role" "github_tf_plan" {
+  name               = "devops-github-tf-plan"
+  assume_role_policy = data.aws_iam_policy_document.github_plan_assume.json
+}
+
+# Read everything, change nothing...
+resource "aws_iam_role_policy_attachment" "github_tf_plan_readonly" {
+  role       = aws_iam_role.github_tf_plan.name
+  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+}
+
+# ...except the state lock file, which plan writes and removes.
+data "aws_iam_policy_document" "github_tf_plan_state" {
+  statement {
+    actions   = ["s3:ListBucket"]
+    resources = ["arn:aws:s3:::devops-bootcamp-terraform-${var.name}"]
+  }
+  statement {
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["arn:aws:s3:::devops-bootcamp-terraform-${var.name}/final-project/terraform.tfstate*"]
+  }
+  statement {
+    actions   = ["kms:Decrypt"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["ssm.${var.region}.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "github_tf_plan_state" {
+  name   = "tf-state-lock"
+  role   = aws_iam_role.github_tf_plan.id
+  policy = data.aws_iam_policy_document.github_tf_plan_state.json
+}
+
+output "github_plan_role_arn" {
+  value = aws_iam_role.github_tf_plan.arn
+}

@@ -42,3 +42,51 @@ jobs:
           docker push "$IMAGE:${SHA::7}"
           docker push "$IMAGE:latest"
           echo "Pushed \`$IMAGE:${SHA::7}\` and \`latest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Bonus: publish the new image to the web server.
+  # CI asks the Ansible controller (via SSM Run Command) to run the playbook for the web
+  # server with this commit's image tag. Nothing in CI can reach the web server itself.
+  deploy:
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://web.izueibrahim.my
+    steps:
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run the playbook on the Ansible controller
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          TAG="${SHA::7}"
+          SCRIPT="sudo -iu ubuntu bash -lc 'cd ~/devops-bootcamp-project && git pull -q && cd ansible && ansible-playbook site.yml --limit localhost,web -e app_tag=${TAG}'"
+          PARAMS=$(jq -nc --arg c "$SCRIPT" '{commands:[$c],executionTimeout:["1200"]}')
+          CMD_ID=$(aws ssm send-command \
+            --targets Key=tag:Name,Values=devops-ansible-controller \
+            --document-name AWS-RunShellScript \
+            --comment "deploy ${TAG} from GitHub Actions run ${{ github.run_id }}" \
+            --parameters "$PARAMS" --query Command.CommandId --output text)
+          echo "SSM command: $CMD_ID"
+          for i in $(seq 1 120); do
+            STATUS=$(aws ssm list-command-invocations --command-id "$CMD_ID" --query 'CommandInvocations[0].Status' --output text)
+            case "$STATUS" in Pending|InProgress|Delayed|None|"") sleep 10 ;; *) break ;; esac
+          done
+          IID=$(aws ssm list-command-invocations --command-id "$CMD_ID" --query 'CommandInvocations[0].InstanceId' --output text)
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$IID" \
+            --query StandardOutputContent --output text | tail -25
+          echo "Final status: $STATUS"
+          [ "$STATUS" = "Success" ]
+
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 10); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' https://web.izueibrahim.my/) && [ "$code" = 200 ] && break
+            sleep 5
+          done
+          echo "https://web.izueibrahim.my -> HTTP $code"
+          [ "$code" = 200 ]
