@@ -25,7 +25,9 @@ data "aws_iam_policy_document" "github_assume" {
       values   = ["sts.amazonaws.com"]
     }
     # Only the main branch of this repo (build job) or its `production`
-    # environment (deploy job) may assume the role
+    # environment (deploy job) may assume the role. The `production` environment
+    # has a deployment branch policy that allows `main` only, so both subjects
+    # are bound to main.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
