@@ -24,11 +24,15 @@ data "aws_iam_policy_document" "github_assume" {
       variable = "token.actions.githubusercontent.com:aud"
       values   = ["sts.amazonaws.com"]
     }
-    # Only the main branch of this repo may assume the role
+    # Only the main branch of this repo (build job) or its `production`
+    # environment (deploy job) may assume the role
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["${var.github_sub_prefix}:ref:refs/heads/main"]
+      values = [
+        "${var.github_sub_prefix}:ref:refs/heads/main",
+        "${var.github_sub_prefix}:environment:production",
+      ]
     }
   }
 }
